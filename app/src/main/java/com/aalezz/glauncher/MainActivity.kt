@@ -1,7 +1,6 @@
 package com.aalezz.glauncher
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -20,13 +19,26 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import kotlin.math.abs
 
 class MainActivity : Activity() {
 
+    /** Secciones de la app (sustituyen a los antiguos diálogos). */
+    private enum class Section(val title: String) {
+        HOME("Inicio"),
+        SETTINGS("Ajustes"),
+        RESOLUTION("Resolución"),
+        FILES("Archivos del juego"),
+        ABOUT("Acerca de"),
+        CREDITS("Créditos")
+    }
+
     private val REQ_TREE = 42
+    private val REQ_GAME = 43
     private val ui = Handler(Looper.getMainLooper())
 
     private lateinit var prefs: Prefs
@@ -39,6 +51,11 @@ class MainActivity : Activity() {
     private var copyingId: String? = null
     private var progressBar: ProgressBar? = null
     private var progressLabel: TextView? = null
+
+    private var section = Section.HOME
+    /** Aviso mostrado en la pantalla de inicio (errores al jugar, archivos que faltan…). */
+    private var notice: String? = null
+    private var confirmDelete = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +92,32 @@ class MainActivity : Activity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     private val textPrimary = Color.parseColor("#eef3ea")
+    private val warn = Color.parseColor("#ffb347")
+
+    private fun go(target: Section) {
+        section = target
+        confirmDelete = false
+        render()
+    }
+
+    /** Contenedor tipo tarjeta para las secciones. */
+    private fun panel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(game.card, 12)
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+    }
+
+    private fun header(col: LinearLayout, title: String, subtitle: String) {
+        col.addView(label(title, 22f, textPrimary, true).apply { setPadding(0, dp(18), 0, 0) })
+        col.addView(label(subtitle, 12f, game.muted).apply { setPadding(0, dp(2), 0, dp(14)) })
+    }
+
+    private fun paragraph(text: String) = label(text, 13f, textPrimary).apply {
+        setPadding(0, dp(6), 0, dp(6))
+        setLineSpacing(0f, 1.15f)
+    }
+
+    private fun fullWidth() = LinearLayout.LayoutParams(-1, -2)
 
     // ---- pantalla principal ------------------------------------------------------------------
 
@@ -83,11 +126,8 @@ class MainActivity : Activity() {
         root.setBackgroundColor(game.bg)
         window.statusBarColor = game.bg
         window.navigationBarColor = game.bg
-
-        val items = GameValidator.validate(this, game)
-        val okCount = items.count { it.ok }
-        val complete = GameValidator.isComplete(items)
-        val copyingThis = copier != null && copyingId == game.id
+        progressLabel = null
+        progressBar = null
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -111,7 +151,7 @@ class MainActivity : Activity() {
         bar.addView(burger, LinearLayout.LayoutParams(dp(40), dp(40)))
         val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         titles.addView(label("GLauncher", 18f, textPrimary, true))
-        titles.addView(label(game.title, 12f, game.muted))
+        titles.addView(label(if (section == Section.HOME) game.title else section.title, 12f, game.muted))
         bar.addView(titles, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
         val vk = VulkanCheck.supportsVulkan11(this)
         bar.addView(label(if (vk) "Vulkan" else "OpenGL ES", 11f, if (vk) game.accent else game.muted, true).apply {
@@ -119,6 +159,40 @@ class MainActivity : Activity() {
             background = rounded(game.card, 6, game.line, 1)
         })
         col.addView(bar)
+
+        when (section) {
+            Section.HOME -> homeContent(col)
+            Section.SETTINGS -> settingsContent(col)
+            Section.RESOLUTION -> resolutionContent(col)
+            Section.FILES -> filesContent(col)
+            Section.ABOUT -> aboutContent(col)
+            Section.CREDITS -> creditsContent(col)
+        }
+
+        val scroll = ScrollView(this).apply { addView(col) }
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+
+        buildDrawer()
+    }
+
+    private fun homeContent(col: LinearLayout) {
+        val items = GameValidator.validate(this, game)
+        val okCount = items.count { it.ok }
+        val complete = GameValidator.isComplete(items)
+        val copyingThis = copier != null && copyingId == game.id
+
+        // aviso (error al iniciar, archivos que faltan…)
+        notice?.let { msg ->
+            val n = label("$msg\n\n(toca para cerrar)", 12f, warn).apply {
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = rounded(game.card, 10, warn, 1)
+                setOnClickListener {
+                    notice = null
+                    render()
+                }
+            }
+            col.addView(n, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        }
 
         col.addView(HeroView(this, game), LinearLayout.LayoutParams(-1, dp(120)).apply { topMargin = dp(14) })
 
@@ -138,11 +212,11 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(8), 0, dp(8))
             }
-            row.addView(label(if (it0.ok) "✓" else "!", 15f, if (it0.ok) game.accent else Color.parseColor("#ffb347"), true),
+            row.addView(label(if (it0.ok) "✓" else "!", 15f, if (it0.ok) game.accent else warn, true),
                 LinearLayout.LayoutParams(dp(22), -2))
             row.addView(label(it0.req.label, 13f, textPrimary), LinearLayout.LayoutParams(0, -2, 1f))
             val detail = if (it0.ok) (it0.found ?: "") else "falta ${it0.req.options.first()}"
-            row.addView(label(detail, 11f, if (it0.ok) game.muted else Color.parseColor("#ffb347")))
+            row.addView(label(detail, 11f, if (it0.ok) game.muted else warn))
             card.addView(row)
         }
         col.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
@@ -155,9 +229,6 @@ class MainActivity : Activity() {
             progressBar = pb
             col.addView(pl)
             col.addView(pb, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(4); bottomMargin = dp(14) })
-        } else {
-            progressLabel = null
-            progressBar = null
         }
 
         // botones
@@ -174,11 +245,6 @@ class MainActivity : Activity() {
             if (complete) "Listo para jugar." else "Elige la carpeta de tu copia de PC de ${game.title}. Se copia a la memoria de la app.",
             11f, game.muted
         ).apply { setPadding(0, dp(12), 0, 0) })
-
-        val scroll = ScrollView(this).apply { addView(col) }
-        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-
-        buildDrawer()
     }
 
     private fun button(text: String, filled: Boolean, onClick: () -> Unit) = TextView(this).apply {
@@ -194,6 +260,123 @@ class MainActivity : Activity() {
             background = rounded(Color.TRANSPARENT, 10, game.line, 1)
         }
         setOnClickListener { onClick() }
+    }
+
+    // ---- sección: ajustes --------------------------------------------------------------------
+
+    private fun switchRow(parent: LinearLayout, title: String, desc: String, value: Boolean, onChange: (Boolean) -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(label(title, 14f, textPrimary))
+        texts.addView(label(desc, 11f, game.muted))
+        row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        val sw = Switch(this).apply {
+            isChecked = value
+            setOnCheckedChangeListener { _, checked -> onChange(checked) }
+        }
+        row.addView(sw)
+        parent.addView(row)
+    }
+
+    private fun settingsContent(col: LinearLayout) {
+        header(col, "Ajustes", "Se guardan al instante.")
+        val p = panel()
+        switchRow(p, "Controles táctiles", "Mostrar los controles en pantalla", prefs.touchControls) { prefs.touchControls = it }
+        switchRow(p, "Ocultar al usar mando", "Los controles reaparecen al tocar la pantalla", prefs.autoHideTouch) { prefs.autoHideTouch = it }
+        switchRow(p, "Usar Vulkan", "Solo si el teléfono lo soporta (1.1)", prefs.preferVulkan) { prefs.preferVulkan = it }
+        col.addView(p, fullWidth())
+    }
+
+    // ---- sección: resolución -----------------------------------------------------------------
+
+    private fun resolutionContent(col: LinearLayout) {
+        header(col, "Resolución de render", "Menos resolución = más rendimiento.")
+        val options = floatArrayOf(0.5f, 0.75f, 1.0f)
+        val names = arrayOf("50 % (más rápido)", "75 %", "100 % (nativa)")
+        options.forEachIndexed { i, v ->
+            val on = abs(prefs.resScale - v) < 0.01f
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(14), dp(12), dp(14))
+                background = rounded(if (on) game.line else game.card, 10)
+                setOnClickListener {
+                    prefs.resScale = v
+                    render()
+                }
+            }
+            val dot = View(this).apply { background = rounded(if (on) game.accent else game.muted, 6) }
+            row.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(12) })
+            row.addView(label(names[i], 14f, textPrimary, on), LinearLayout.LayoutParams(0, -2, 1f))
+            if (on) row.addView(label("✓", 14f, game.accent, true))
+            col.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+    }
+
+    // ---- sección: archivos -------------------------------------------------------------------
+
+    private fun filesContent(col: LinearLayout) {
+        val dir = GameValidator.gameDir(this, game)
+        header(col, "Archivos de ${game.title}", "Copia local de tu juego de PC")
+        val p = panel()
+        p.addView(label("Ruta", 11f, game.muted).apply { setPadding(0, dp(8), 0, 0) })
+        p.addView(label(dir.absolutePath, 12f, textPrimary).apply {
+            setPadding(0, 0, 0, dp(8))
+            setTextIsSelectable(true)
+        })
+        p.addView(label(if (dir.isDirectory) "Hay una copia guardada." else "Aún no hay copia.", 12f, game.muted)
+            .apply { setPadding(0, 0, 0, dp(8)) })
+        p.addView(paragraph("Aquí se guardan los archivos copiados de tu juego de PC. Puedes borrarlos para liberar espacio."))
+        col.addView(p, fullWidth())
+
+        val del = button(if (confirmDelete) "Toca otra vez para borrar" else "Borrar copia", confirmDelete) {
+            if (copier != null) {
+                toast("Espera a que termine la copia")
+            } else if (!confirmDelete) {
+                confirmDelete = true
+                render()
+            } else {
+                confirmDelete = false
+                Thread {
+                    dir.deleteRecursively()
+                    ui.post { toast("Copia borrada"); render() }
+                }.start()
+            }
+        }
+        col.addView(del, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(14) })
+    }
+
+    // ---- secciones: acerca de y créditos -----------------------------------------------------
+
+    private fun aboutContent(col: LinearLayout) {
+        header(col, "GLauncher", "Versión 0.1.0 · arm64")
+        val p = panel()
+        p.addView(paragraph("Launcher para jugar a tu propia copia de PC de GTA III, Vice City y San Andreas."))
+        p.addView(paragraph("No incluye ningún archivo del juego: tú eliges la carpeta de tu copia y la app la copia a su almacenamiento."))
+        p.addView(paragraph("Controles táctiles integrados y soporte de mando (Xbox, PlayStation y genéricos)."))
+        col.addView(p, fullWidth())
+    }
+
+    private fun creditRow(parent: LinearLayout, role: String, name: String) {
+        parent.addView(label(role, 11f, game.muted).apply { setPadding(0, dp(8), 0, 0) })
+        parent.addView(label(name, 14f, textPrimary, true).apply { setPadding(0, 0, 0, dp(8)) })
+    }
+
+    private fun creditsContent(col: LinearLayout) {
+        header(col, "Créditos", "Quién hizo qué")
+        val p = panel()
+        creditRow(p, "Proyecto", "TemuDemonGacha")
+        creditRow(p, "Programación, icono y secciones", "Claude · Anthropic (asistente de IA)")
+        creditRow(p, "Versión", "0.1.0")
+        col.addView(p, fullWidth())
+        col.addView(label(
+            "GTA III, Vice City y San Andreas son marcas de Rockstar Games. GLauncher no está afiliado a Rockstar Games ni distribuye archivos de los juegos.",
+            11f, game.muted
+        ).apply { setPadding(0, dp(14), 0, 0) })
     }
 
     // ---- menú hamburguesa --------------------------------------------------------------------
@@ -233,7 +416,8 @@ class MainActivity : Activity() {
                     if (copier != null) { toast("Espera a que termine la copia"); return@setOnClickListener }
                     game = g
                     prefs.lastGame = g.id
-                    render()
+                    notice = null
+                    go(Section.HOME)
                 }
             }
             val dot = View(this).apply { background = rounded(g.accent, 6) }
@@ -246,17 +430,21 @@ class MainActivity : Activity() {
         drawer.addView(View(this).apply { setBackgroundColor(Color.parseColor("#2f3d2a")) },
             LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(10); bottomMargin = dp(10) })
 
-        drawerItem("Ajustes") { closeDrawer(); showSettings() }
-        drawerItem("Resolución") { closeDrawer(); showResolution() }
-        drawerItem("Archivos del juego") { closeDrawer(); showFiles() }
-        drawerItem("Acerca de") { closeDrawer(); showAbout() }
+        drawerItem("Inicio", Section.HOME)
+        drawerItem("Ajustes", Section.SETTINGS)
+        drawerItem("Resolución", Section.RESOLUTION)
+        drawerItem("Archivos del juego", Section.FILES)
+        drawerItem("Acerca de", Section.ABOUT)
+        drawerItem("Créditos", Section.CREDITS)
     }
 
-    private fun drawerItem(text: String, onClick: () -> Unit) {
-        drawer.addView(label(text, 14f, textPrimary).apply {
+    private fun drawerItem(text: String, target: Section) {
+        val on = section == target
+        drawer.addView(label(text, 14f, textPrimary, on).apply {
             setPadding(dp(8), dp(11), dp(8), dp(11))
-            setOnClickListener { onClick() }
-        })
+            background = rounded(if (on) Color.parseColor("#1d2619") else Color.TRANSPARENT, 10)
+            setOnClickListener { go(target) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
     }
 
     private fun openDrawer() {
@@ -269,63 +457,6 @@ class MainActivity : Activity() {
     private fun closeDrawer() {
         scrim.animate().alpha(0f).setDuration(180).withEndAction { scrim.visibility = View.GONE }.start()
         drawer.animate().translationX(-drawer.width.toFloat()).setDuration(200).start()
-    }
-
-    // ---- diálogos ----------------------------------------------------------------------------
-
-    private fun showSettings() {
-        val names = arrayOf("Controles táctiles", "Ocultar controles al usar mando", "Usar Vulkan si está disponible")
-        val checked = booleanArrayOf(prefs.touchControls, prefs.autoHideTouch, prefs.preferVulkan)
-        AlertDialog.Builder(this)
-            .setTitle("Ajustes")
-            .setMultiChoiceItems(names, checked) { _, which, isChecked -> checked[which] = isChecked }
-            .setPositiveButton("Guardar") { _, _ ->
-                prefs.touchControls = checked[0]
-                prefs.autoHideTouch = checked[1]
-                prefs.preferVulkan = checked[2]
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
-
-    private fun showResolution() {
-        val options = floatArrayOf(0.5f, 0.75f, 1.0f)
-        val names = arrayOf("50 % (más rápido)", "75 %", "100 % (nativa)")
-        val current = options.indexOfFirst { it == prefs.resScale }.let { if (it < 0) 1 else it }
-        AlertDialog.Builder(this)
-            .setTitle("Resolución de render")
-            .setSingleChoiceItems(names, current) { d, which ->
-                prefs.resScale = options[which]
-                d.dismiss()
-            }
-            .show()
-    }
-
-    private fun showFiles() {
-        val dir = GameValidator.gameDir(this, game)
-        AlertDialog.Builder(this)
-            .setTitle("Archivos de ${game.title}")
-            .setMessage("Ruta:\n${dir.absolutePath}\n\nAquí se guardan los archivos copiados de tu juego de PC. Puedes borrarlos para liberar espacio.")
-            .setPositiveButton("Borrar copia") { _, _ ->
-                Thread {
-                    dir.deleteRecursively()
-                    ui.post { toast("Copia borrada"); render() }
-                }.start()
-            }
-            .setNegativeButton("Cerrar", null)
-            .show()
-    }
-
-    private fun showAbout() {
-        AlertDialog.Builder(this)
-            .setTitle("GLauncher")
-            .setMessage(
-                "Launcher para jugar a tu propia copia de PC de GTA III, Vice City y San Andreas.\n\n" +
-                        "No incluye ningún archivo del juego: tú eliges la carpeta de tu copia y la app " +
-                        "la copia a su almacenamiento. Controles táctiles integrados y soporte de mando."
-            )
-            .setPositiveButton("Cerrar", null)
-            .show()
     }
 
     // ---- selector de carpeta y copia ---------------------------------------------------------
@@ -345,6 +476,11 @@ class MainActivity : Activity() {
         if (requestCode == REQ_TREE && resultCode == RESULT_OK) {
             data?.data?.let { startCopy(it) }
         }
+        if (requestCode == REQ_GAME) {
+            // el motor no arrancó: se muestra el error como aviso en Inicio (onResume vuelve a pintar)
+            notice = data?.getStringExtra("error")
+            section = Section.HOME
+        }
     }
 
     private fun startCopy(tree: Uri) {
@@ -352,6 +488,7 @@ class MainActivity : Activity() {
         copier = c
         copyingId = game.id
         val dest: File = GameValidator.gameDir(this, game)
+        section = Section.HOME
         render()
         Thread {
             var last = 0L
@@ -390,20 +527,22 @@ class MainActivity : Activity() {
         if (copier != null) { toast("Espera a que termine la copia"); return }
         if (!GameValidator.isComplete(items)) {
             val missing = items.filter { !it.ok }.joinToString("\n") { "• ${it.req.options.first()}" }
-            AlertDialog.Builder(this)
-                .setTitle("Faltan archivos")
-                .setMessage("Elige la carpeta de tu copia de PC. Falta:\n\n$missing")
-                .setPositiveButton("Elegir carpeta") { _, _ -> pickFolder() }
-                .setNegativeButton("Cerrar", null)
-                .show()
+            notice = "Faltan archivos. Pulsa «Elegir carpeta» y selecciona tu copia de PC.\n\n$missing"
+            render()
             return
         }
-        startActivity(Intent(this, GameActivity::class.java).putExtra("game", game.id))
+        notice = null
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, GameActivity::class.java).putExtra("game", game.id), REQ_GAME)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (this::drawer.isInitialized && drawer.translationX >= 0f) closeDrawer() else super.onBackPressed()
+        when {
+            this::drawer.isInitialized && drawer.translationX >= 0f -> closeDrawer()
+            section != Section.HOME -> go(Section.HOME)
+            else -> super.onBackPressed()
+        }
     }
 
     // ---- ilustración de cabecera (propia, sin arte de terceros) ------------------------------

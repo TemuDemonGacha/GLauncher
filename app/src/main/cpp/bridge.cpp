@@ -36,6 +36,7 @@ ANativeWindow* g_window = nullptr;
 std::thread g_thread;
 std::atomic<bool> g_running{false};
 
+// Debe llamarse con g_mutex tomado.
 void shutdown() {
     if (g_running.load() && g_stop) g_stop();
     if (g_thread.joinable()) g_thread.join();
@@ -52,8 +53,17 @@ Java_com_aalezz_glauncher_NativeBridge_start(JNIEnv* env, jobject, jstring engin
     std::lock_guard<std::mutex> lock(g_mutex);
     shutdown();
 
+    if (!engineLib || !dataPath || !surface) {
+        return env->NewStringUTF("Parámetros inválidos al iniciar el motor");
+    }
+
     const char* lib = env->GetStringUTFChars(engineLib, nullptr);
     const char* data = env->GetStringUTFChars(dataPath, nullptr);
+    if (!lib || !data) {
+        if (lib) env->ReleaseStringUTFChars(engineLib, lib);
+        if (data) env->ReleaseStringUTFChars(dataPath, data);
+        return env->NewStringUTF("No se pudieron leer los parámetros del motor");
+    }
     std::string soName = std::string("lib") + lib + ".so";
     std::string dataStr = data;
     env->ReleaseStringUTFChars(engineLib, lib);
@@ -61,7 +71,10 @@ Java_com_aalezz_glauncher_NativeBridge_start(JNIEnv* env, jobject, jstring engin
 
     g_lib = dlopen(soName.c_str(), RTLD_NOW);
     if (!g_lib) {
-        std::string err = std::string("No se pudo cargar ") + soName + ": " + (dlerror() ? dlerror() : "?");
+        // dlerror() devuelve el mensaje UNA sola vez: una segunda llamada devuelve NULL
+        // y construir un std::string con NULL provocaba un SIGSEGV (crasheo al pulsar Jugar).
+        const char* e = dlerror();
+        std::string err = std::string("No se pudo cargar ") + soName + ": " + (e ? e : "error desconocido");
         LOGE("%s", err.c_str());
         return env->NewStringUTF(err.c_str());
     }
@@ -102,10 +115,12 @@ Java_com_aalezz_glauncher_NativeBridge_stop(JNIEnv*, jobject) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aalezz_glauncher_NativeBridge_padButton(JNIEnv*, jobject, jint id, jboolean down) {
+    std::lock_guard<std::mutex> lock(g_mutex);
     if (g_padButton && g_running.load()) g_padButton(id, down ? 1 : 0);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_aalezz_glauncher_NativeBridge_padAxis(JNIEnv*, jobject, jint axis, jfloat value) {
+    std::lock_guard<std::mutex> lock(g_mutex);
     if (g_padAxis && g_running.load()) g_padAxis(axis, value);
 }

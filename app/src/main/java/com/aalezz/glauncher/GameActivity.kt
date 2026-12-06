@@ -1,8 +1,9 @@
 package com.aalezz.glauncher
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -11,6 +12,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -23,6 +25,7 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var touch: TouchControlsView
     private var resized = false
     private var started = false
+    private var backAt = 0L
 
     private var hatX = 0
     private var hatY = 0
@@ -61,12 +64,10 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         val dir = GameValidator.gameDir(this, game).absolutePath
         val err = NativeBridge.start(game.engineLib, dir, holder.surface, useVulkan, scale)
         if (err != null) {
-            AlertDialog.Builder(this)
-                .setTitle("No se pudo iniciar ${game.title}")
-                .setMessage(err)
-                .setPositiveButton("Volver") { _, _ -> finish() }
-                .setOnCancelListener { finish() }
-                .show()
+            // El motor no arrancó: se vuelve al launcher y el error se muestra como aviso allí.
+            started = false
+            setResult(RESULT_FIRST_USER, Intent().putExtra("error", "No se pudo iniciar ${game.title}\n$err"))
+            finish()
         }
     }
 
@@ -186,14 +187,16 @@ class GameActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    /** Doble pulsación de atrás para salir (sin popup). */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        AlertDialog.Builder(this)
-            .setTitle("Salir de ${game.title}")
-            .setMessage("¿Volver al launcher?")
-            .setPositiveButton("Salir") { _, _ -> finish() }
-            .setNegativeButton("Seguir jugando", null)
-            .show()
+        val now = SystemClock.uptimeMillis()
+        if (now - backAt < 2000) {
+            finish()
+        } else {
+            backAt = now
+            Toast.makeText(this, "Pulsa atrás otra vez para salir de ${game.title}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onDestroy() {
