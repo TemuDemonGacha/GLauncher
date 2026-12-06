@@ -1,53 +1,35 @@
-name: Build Binaries
+name: Build GLauncher
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - "**"
+  workflow_dispatch:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-          - name: Windows
-            os: windows-latest
-          - name: macOS
-            os: macos-latest
-          - name: Android32
-            os: ubuntu-latest
-            target: Android32
-          - name: Android64
-            os: ubuntu-latest
-            target: Android64
-
-    name: ${{ matrix.config.name }}
-    runs-on: ${{ matrix.config.os }}
-
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build the mod
-        uses: geode-sdk/build-geode-mod@main
+      - uses: actions/setup-java@v4
         with:
-          bindings: geode-sdk/bindings
-          bindings-ref: main
-          combine: true
-          sdk: v6.0.0-alpha.2
-          target: ${{ matrix.config.target }}
+          distribution: temurin
+          java-version: 17
 
-  package:
-    name: Package builds
-    runs-on: ubuntu-latest
-    needs: ["build"]
+      - uses: android-actions/setup-android@v3
 
-    steps:
-      - uses: geode-sdk/build-geode-mod/combine@main
-        id: build
+      - name: Instalar SDK, NDK y CMake
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Compilar APK debug
+        run: gradle :app:assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Build Output
-          path: ${{ steps.build.outputs.build-output }}
+          name: GLauncher-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
