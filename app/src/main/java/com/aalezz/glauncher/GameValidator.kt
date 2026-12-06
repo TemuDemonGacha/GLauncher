@@ -20,7 +20,7 @@ object GameValidator {
 
     fun isComplete(items: List<Item>) = items.all { it.ok }
 
-    /** Admite un comodín al final: "text/*.gxt". */
+    /** Admite un comodín en el nombre del archivo, por ejemplo la carpeta text con extensión gxt. */
     private fun exists(root: File, path: String): Boolean {
         val slash = path.lastIndexOf('/')
         val dir = if (slash >= 0) File(root, path.substring(0, slash)) else root
