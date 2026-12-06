@@ -20,7 +20,8 @@ object GameValidator {
 
     fun isComplete(items: List<Item>) = items.all { it.ok }
 
-    /** Admite un comodín al final: "text/*.gxt". */
+    // Admite un comodín (asterisco) en el nombre del archivo, p. ej. las rutas de texto .gxt.
+    // OJO: no escribir barra + asterisco dentro de un comentario, Kotlin lo toma como comentario anidado.
     private fun exists(root: File, path: String): Boolean {
         val slash = path.lastIndexOf('/')
         val dir = if (slash >= 0) File(root, path.substring(0, slash)) else root
