@@ -40,7 +40,16 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    // Motor de San Andreas: tools/sa-android/build.sh deja aquí las clases Java de SDL2 y SaActivity, y las
+    // librerías en src/main/jniLibs/arm64-v8a, solo cuando el port compiló. Sin ellas el APK sale igual, sin motor.
+    sourceSets {
+        getByName("main") {
+            java.srcDir("src/sa/java")
+        }
+    }
+
     packaging {
+        // SDLActivity carga libmain.so desde nativeLibraryDir: las librerías tienen que quedar extraídas
         jniLibs { useLegacyPackaging = true }
     }
 }
