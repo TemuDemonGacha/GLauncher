@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Intento de compilar el port de GTA San Andreas (PC) para Android arm64.
 #
-# Parte del port de Linux del proyecto gtasa-pc-matching (SDL2 + OpenGL ES 2 + OpenAL) y lo cross-compila con el NDK.
-# Primera ronda: sin audio (OpenAL), sin vídeos, sin pistas de usuario y sin Vulkan. Ogg/Vorbis sí, porque el juego
-# lo necesita para compilar. Cuando todo compile se van añadiendo OpenAL y FFmpeg.
+# Parte del port de Linux del proyecto gtasa-pc-matching (SDL2 + OpenGL ES 2 + Vulkan + OpenAL) y lo cross-compila con
+# el NDK. Esta ronda: OpenGL ES 2 y Vulkan (se elige al arrancar), Ogg/Vorbis, sin OpenAL, sin vídeos y sin pistas de
+# usuario. Cuando todo compile se van añadiendo OpenAL y FFmpeg.
 #
 # Uso (desde la raíz de este repo):  bash tools/sa-android/build.sh
 # Salida: ./sa-out/ (logs, errors.txt y, si todo compila, gta_sa + librerías .so)
@@ -123,8 +123,35 @@ ls "$PREFIX/lib" "$PREFIX/lib/pkgconfig" || true
 [ -f "$PREFIX/lib/pkgconfig/vorbisfile.pc" ] || die "libvorbis no dejó vorbisfile.pc"
 echo "::endgroup::"
 
-# ---- 3c. parches para Android (bionic no es glibc) ---------------------------------------------
-echo "::group::3c. Parches para Android"
+# ---- 3c. Vulkan: cabeceras y libvulkan vienen en el sysroot del NDK; shaderc, en sources/third_party ---------
+echo "::group::3c. Vulkan (NDK)"
+VULKAN_MODE=off
+SHADERC_DIR="$NDK/sources/third_party/shaderc"
+SHADERC_LIB_DIR="$SHADERC_DIR/libs/c++_static/arm64-v8a"
+if [ -f "$SHADERC_LIB_DIR/libshaderc.a" ] && [ -f "$SHADERC_DIR/include/shaderc/shaderc.h" ]; then
+  cat > "$PREFIX/lib/pkgconfig/vulkan.pc" <<EOF
+Name: vulkan
+Description: Vulkan (NDK)
+Version: 1.1.0
+Libs: -lvulkan
+Cflags:
+EOF
+  cat > "$PREFIX/lib/pkgconfig/shaderc.pc" <<EOF
+Name: shaderc
+Description: shaderc (NDK)
+Version: 2023.0
+Libs: -L$SHADERC_LIB_DIR -lshaderc
+Cflags: -I$SHADERC_DIR/include
+EOF
+  VULKAN_MODE=on
+  echo "Vulkan: ON (shaderc del NDK en $SHADERC_LIB_DIR)"
+else
+  echo "AVISO: este NDK no trae shaderc ($SHADERC_LIB_DIR); se compila solo con OpenGL ES"
+fi
+echo "::endgroup::"
+
+# ---- 3d. parches para Android (bionic no es glibc) ---------------------------------------------
+echo "::group::3d. Parches para Android"
 W="$WORK/game/port/linux/platform/win32.cpp"
 # fopencookie es de glibc; bionic tiene funopen, que es lo que ya usa la rama de macOS
 sed -i 's/^#if defined(__APPLE__)$/#if defined(__APPLE__) || defined(__ANDROID__)/' "$W"
@@ -147,7 +174,7 @@ cmake -S "$WORK/game/port/linux" -B "$BUILD" -G Ninja \
   -DCMAKE_EXE_LINKER_FLAGS="-L$PREFIX/lib -Wl,-rpath-link,$PREFIX/lib" \
   -DGTASA_PORT_ARCH=aarch64 \
   -DGTASA_PORT_WINDOW=sdl2 -DGTASA_PORT_RENDERER=gles2 \
-  -DGTASA_PORT_VULKAN=off -DGTASA_PORT_AUDIO=null -DGTASA_PORT_MOVIES=null -DGTASA_PORT_USERTRACKS=null \
+  -DGTASA_PORT_VULKAN="$VULKAN_MODE" -DGTASA_PORT_AUDIO=null -DGTASA_PORT_MOVIES=null -DGTASA_PORT_USERTRACKS=null \
   2>&1 | tee "$OUT/configure.log"
 CFG=${PIPESTATUS[0]}
 echo "::endgroup::"
@@ -170,6 +197,7 @@ grep -E 'error:|undefined reference|fatal error|undefined symbol' "$OUT/build.lo
 
 echo
 echo "================ RESUMEN ================"
+echo "Renderers: OpenGL ES 2 + Vulkan=$VULKAN_MODE"
 echo "Unidades que fallaron: $FAILED"
 echo "Errores más repetidos (veces / mensaje):"
 cat "$OUT/errors.txt"
