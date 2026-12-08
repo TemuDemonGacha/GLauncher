@@ -2,18 +2,21 @@
 # Intento de compilar el port de GTA San Andreas (PC) para Android arm64.
 #
 # Parte del port de Linux del proyecto gtasa-pc-matching (SDL2 + OpenGL ES 2 + OpenAL) y lo cross-compila con el NDK.
-# Primera ronda: sin audio, sin vídeos, sin pistas de usuario y sin Vulkan, para que solo hagan falta SDL2 y GLESv2.
-# Cuando eso compile se van añadiendo OpenAL, Vorbis y FFmpeg.
+# Primera ronda: sin audio (OpenAL), sin vídeos, sin pistas de usuario y sin Vulkan. Ogg/Vorbis sí, porque el juego
+# lo necesita para compilar. Cuando todo compile se van añadiendo OpenAL y FFmpeg.
 #
 # Uso (desde la raíz de este repo):  bash tools/sa-android/build.sh
-# Salida: ./sa-out/ (logs, errors.txt y, si todo compila, gta_sa + libSDL2.so)
+# Salida: ./sa-out/ (logs, errors.txt y, si todo compila, gta_sa + librerías .so)
 #
 # El código del juego NO está en este repo: se clona al compilar. Los archivos del juego tampoco: los pone el usuario.
 
 set -uo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_URL="${SA_REPO_URL:-https://github.com/Yexclsv25/gtasa-pc-matching}"
 SDL_VERSION="${SDL_VERSION:-2.30.9}"
+OGG_VERSION="${OGG_VERSION:-1.3.5}"
+VORBIS_VERSION="${VORBIS_VERSION:-1.3.7}"
 API="${ANDROID_API:-26}"
 NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
 WORK="${SA_WORK:-$PWD/_sa}"
@@ -27,7 +30,13 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ -n "$NDK" ] && [ -d "$NDK" ] || die "No encuentro el NDK (ANDROID_NDK_HOME)"
 TOOLCHAIN="$NDK/build/cmake/android.toolchain.cmake"
 [ -f "$TOOLCHAIN" ] || die "No existe $TOOLCHAIN"
+[ -f "$HERE/shim/android_compat.h" ] || die "Falta $HERE/shim/android_compat.h"
 echo "NDK: $NDK"
+
+# Opciones comunes para compilar las dependencias para Android
+ANDROID_CMAKE=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a
+  -DANDROID_PLATFORM="android-$API" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX"
+  -DCMAKE_PREFIX_PATH="$PREFIX" -DCMAKE_FIND_ROOT_PATH="$PREFIX" -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
 
 # ---- 1. código del port ------------------------------------------------------------------------
 echo "::group::1. Código del port"
@@ -59,9 +68,7 @@ if [ ! -f "$PREFIX/lib/libSDL2.so" ]; then
     "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSION}/SDL2-${SDL_VERSION}.tar.gz" \
     || die "No se pudo descargar SDL2"
   tar -xzf "$WORK/sdl.tgz" -C "$WORK" || die "No se pudo descomprimir SDL2"
-  cmake -S "$WORK/SDL2-$SDL_VERSION" -B "$WORK/sdl-build" -G Ninja \
-    -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API" \
-    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+  cmake -S "$WORK/SDL2-$SDL_VERSION" -B "$WORK/sdl-build" "${ANDROID_CMAKE[@]}" \
     -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST=OFF -DSDL_INSTALL_TESTS=OFF || die "Falló configurar SDL2"
   cmake --build "$WORK/sdl-build" || die "Falló compilar SDL2"
   cmake --install "$WORK/sdl-build" || die "Falló instalar SDL2"
@@ -90,15 +97,54 @@ Cflags:
 EOF
 echo "::endgroup::"
 
+# ---- 3b. Ogg y Vorbis (el juego usa vorbisfile para su audio) ----------------------------------
+echo "::group::3b. libogg $OGG_VERSION y libvorbis $VORBIS_VERSION"
+if [ ! -f "$PREFIX/lib/pkgconfig/vorbisfile.pc" ]; then
+  curl -fL --retry 3 -o "$WORK/ogg.tgz" \
+    "https://github.com/xiph/ogg/releases/download/v${OGG_VERSION}/libogg-${OGG_VERSION}.tar.gz" \
+    || curl -fL --retry 3 -o "$WORK/ogg.tgz" "https://downloads.xiph.org/releases/ogg/libogg-${OGG_VERSION}.tar.gz" \
+    || die "No se pudo descargar libogg"
+  curl -fL --retry 3 -o "$WORK/vorbis.tgz" \
+    "https://github.com/xiph/vorbis/releases/download/v${VORBIS_VERSION}/libvorbis-${VORBIS_VERSION}.tar.gz" \
+    || curl -fL --retry 3 -o "$WORK/vorbis.tgz" "https://downloads.xiph.org/releases/vorbis/libvorbis-${VORBIS_VERSION}.tar.gz" \
+    || die "No se pudo descargar libvorbis"
+  tar -xzf "$WORK/ogg.tgz" -C "$WORK" || die "No se pudo descomprimir libogg"
+  tar -xzf "$WORK/vorbis.tgz" -C "$WORK" || die "No se pudo descomprimir libvorbis"
+  cmake -S "$WORK/libogg-$OGG_VERSION" -B "$WORK/ogg-build" "${ANDROID_CMAKE[@]}" \
+    -DBUILD_SHARED_LIBS=ON -DINSTALL_DOCS=OFF || die "Falló configurar libogg"
+  cmake --build "$WORK/ogg-build" || die "Falló compilar libogg"
+  cmake --install "$WORK/ogg-build" || die "Falló instalar libogg"
+  cmake -S "$WORK/libvorbis-$VORBIS_VERSION" -B "$WORK/vorbis-build" "${ANDROID_CMAKE[@]}" \
+    -DBUILD_SHARED_LIBS=ON || die "Falló configurar libvorbis"
+  cmake --build "$WORK/vorbis-build" || die "Falló compilar libvorbis"
+  cmake --install "$WORK/vorbis-build" || die "Falló instalar libvorbis"
+fi
+ls "$PREFIX/lib" "$PREFIX/lib/pkgconfig" || true
+[ -f "$PREFIX/lib/pkgconfig/vorbisfile.pc" ] || die "libvorbis no dejó vorbisfile.pc"
+echo "::endgroup::"
+
+# ---- 3c. parches para Android (bionic no es glibc) ---------------------------------------------
+echo "::group::3c. Parches para Android"
+W="$WORK/game/port/linux/platform/win32.cpp"
+# fopencookie es de glibc; bionic tiene funopen, que es lo que ya usa la rama de macOS
+sed -i 's/^#if defined(__APPLE__)$/#if defined(__APPLE__) || defined(__ANDROID__)/' "$W"
+# bionic no tiene pthread_cancel; TerminateThread no lo llama nadie (lo dice el propio código)
+sed -i 's/return pthread_cancel(thread->thread) == 0;/return FALSE;  \/\/ bionic: sin pthread_cancel/' "$W"
+grep -n '__ANDROID__\|bionic' "$W" || echo "AVISO: no se aplicó ningún parche a win32.cpp (¿cambió el código?)"
+echo "::endgroup::"
+
 # ---- 4. configurar y compilar el juego ---------------------------------------------------------
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 BUILD="$WORK/game/build/android"
+SHIM="-include $HERE/shim/android_compat.h"
 
 echo "::group::4a. Configurar (cmake)"
 cmake -S "$WORK/game/port/linux" -B "$BUILD" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API" \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS="$SHIM" -DCMAKE_CXX_FLAGS="$SHIM" \
+  -DCMAKE_EXE_LINKER_FLAGS="-L$PREFIX/lib -Wl,-rpath-link,$PREFIX/lib" \
   -DGTASA_PORT_ARCH=aarch64 \
   -DGTASA_PORT_WINDOW=sdl2 -DGTASA_PORT_RENDERER=gles2 \
   -DGTASA_PORT_VULKAN=off -DGTASA_PORT_AUDIO=null -DGTASA_PORT_MOVIES=null -DGTASA_PORT_USERTRACKS=null \
@@ -110,6 +156,7 @@ if [ "$CFG" -ne 0 ]; then
   tail -n 60 "$OUT/configure.log"
   die "Falló la configuración de cmake"
 fi
+grep -i 'vorbis\|Linux port' "$OUT/configure.log" || true
 
 echo "::group::4b. Compilar (ninja -k 0: sigue aunque fallen unidades)"
 cmake --build "$BUILD" -- -k 0 2>&1 | tee "$OUT/build.log"
@@ -118,7 +165,7 @@ echo "::endgroup::"
 
 # ---- 5. resumen ---------------------------------------------------------------------------------
 FAILED=$(grep -c '^FAILED:' "$OUT/build.log" || true)
-grep -E 'error:|undefined reference|fatal error' "$OUT/build.log" \
+grep -E 'error:|undefined reference|fatal error|undefined symbol' "$OUT/build.log" \
   | sed -E 's#/[^ :]*/(src|port)/#\1/#' | sort | uniq -c | sort -rn | head -n 80 > "$OUT/errors.txt"
 
 echo
@@ -129,7 +176,7 @@ cat "$OUT/errors.txt"
 echo "========================================="
 
 if [ "$STATUS" -eq 0 ] && [ -f "$BUILD/gta_sa" ]; then
-  cp "$BUILD/gta_sa" "$OUT/" && cp "$PREFIX/lib/libSDL2.so" "$OUT/"
+  cp "$BUILD/gta_sa" "$OUT/" && cp "$PREFIX"/lib/*.so "$OUT/" 2>/dev/null
   echo "COMPILÓ: $OUT/gta_sa"
   exit 0
 fi
