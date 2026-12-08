@@ -119,6 +119,9 @@ class MainActivity : Activity() {
 
     private fun fullWidth() = LinearLayout.LayoutParams(-1, -2)
 
+    /** El renderer que se usará de verdad: Vulkan solo si el usuario lo eligió y el teléfono lo soporta. */
+    private fun usingVulkan() = prefs.preferVulkan && VulkanCheck.supportsVulkan11(this)
+
     // ---- pantalla principal ------------------------------------------------------------------
 
     private fun render() {
@@ -153,8 +156,8 @@ class MainActivity : Activity() {
         titles.addView(label("GLauncher", 18f, textPrimary, true))
         titles.addView(label(if (section == Section.HOME) game.title else section.title, 12f, game.muted))
         bar.addView(titles, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-        val vk = VulkanCheck.supportsVulkan11(this)
-        bar.addView(label(if (vk) "Vulkan" else "OpenGL ES", 11f, if (vk) game.accent else game.muted, true).apply {
+        val vkOn = usingVulkan()
+        bar.addView(label(if (vkOn) "Vulkan" else "OpenGL ES", 11f, if (vkOn) game.accent else game.muted, true).apply {
             setPadding(dp(8), dp(3), dp(8), dp(3))
             background = rounded(game.card, 6, game.line, 1)
         })
@@ -282,13 +285,48 @@ class MainActivity : Activity() {
         parent.addView(row)
     }
 
+    /** Fila seleccionable (estilo radio) para elegir una opción entre varias. */
+    private fun optionRow(parent: LinearLayout, title: String, desc: String, on: Boolean, enabled: Boolean, onPick: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(if (on) game.line else game.card, 10)
+            alpha = if (enabled) 1f else 0.45f
+            if (enabled) setOnClickListener { onPick() }
+        }
+        val dot = View(this).apply { background = rounded(if (on) game.accent else game.muted, 6) }
+        row.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(12) })
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(label(title, 14f, textPrimary, on))
+        texts.addView(label(desc, 11f, game.muted))
+        row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        if (on) row.addView(label("✓", 14f, game.accent, true))
+        parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+    }
+
     private fun settingsContent(col: LinearLayout) {
         header(col, "Ajustes", "Se guardan al instante.")
         val p = panel()
         switchRow(p, "Controles táctiles", "Mostrar los controles en pantalla", prefs.touchControls) { prefs.touchControls = it }
         switchRow(p, "Ocultar al usar mando", "Los controles reaparecen al tocar la pantalla", prefs.autoHideTouch) { prefs.autoHideTouch = it }
-        switchRow(p, "Usar Vulkan", "Solo si el teléfono lo soporta (1.1)", prefs.preferVulkan) { prefs.preferVulkan = it }
         col.addView(p, fullWidth())
+
+        // renderer gráfico: OpenGL ES 2 o Vulkan
+        val vkSupported = VulkanCheck.supportsVulkan11(this)
+        col.addView(label("Renderer gráfico", 12f, game.muted, true).apply { setPadding(0, dp(20), 0, dp(8)) })
+        optionRow(col, "OpenGL ES 2", "Compatible con todos los teléfonos", !usingVulkan(), true) {
+            prefs.preferVulkan = false
+            render()
+        }
+        optionRow(
+            col, "Vulkan",
+            if (vkSupported) "Más rápido en teléfonos recientes" else "No disponible en este teléfono (necesita Vulkan 1.1)",
+            usingVulkan(), vkSupported
+        ) {
+            prefs.preferVulkan = true
+            render()
+        }
     }
 
     // ---- sección: resolución -----------------------------------------------------------------
@@ -371,6 +409,7 @@ class MainActivity : Activity() {
         val p = panel()
         creditRow(p, "Proyecto", "TemuDemonGacha")
         creditRow(p, "Programación, icono y secciones", "Claude · Anthropic (asistente de IA)")
+        creditRow(p, "Descompilación de San Andreas (PC)", "gtasa-pc-matching · Almamu y colaboradores")
         creditRow(p, "Versión", "0.1.0")
         col.addView(p, fullWidth())
         col.addView(label(
