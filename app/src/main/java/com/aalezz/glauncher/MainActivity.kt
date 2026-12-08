@@ -68,6 +68,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        checkLastRun()
         if (copier == null) render()
     }
 
@@ -410,6 +411,7 @@ class MainActivity : Activity() {
         creditRow(p, "Proyecto", "TemuDemonGacha")
         creditRow(p, "Programación, icono y secciones", "Claude · Anthropic (asistente de IA)")
         creditRow(p, "Descompilación de San Andreas (PC)", "gtasa-pc-matching · Almamu y colaboradores")
+        creditRow(p, "Ventana, entrada y audio del motor", "SDL2 · libsdl.org")
         creditRow(p, "Versión", "0.1.0")
         col.addView(p, fullWidth())
         col.addView(label(
@@ -562,6 +564,34 @@ class MainActivity : Activity() {
 
     // ---- jugar -------------------------------------------------------------------------------
 
+    /** La actividad del motor de San Andreas (SDL2). Solo existe si el build del port terminó bien. */
+    private fun saActivityClass(): Class<*>? = try {
+        Class.forName("com.aalezz.glauncher.SaActivity")
+    } catch (e: ClassNotFoundException) {
+        null
+    }
+
+    /** Carpeta de usuario del port: partidas guardadas, ajustes y el registro de la última ejecución. */
+    private fun saUserDir() = File(getExternalFilesDir(null) ?: filesDir, "sa-user")
+
+    /**
+     * Si la última ejecución de San Andreas no terminó bien (el motor deja un marcador mientras corre y lo borra al
+     * salir), enseña las últimas líneas de su registro como aviso.
+     */
+    private fun checkLastRun() {
+        val dir = saUserDir()
+        val marker = File(dir, "running.marker")
+        if (!marker.exists()) return
+        val tail = try {
+            File(dir, "last-run.log").readLines().takeLast(18).joinToString("\n").takeLast(1800)
+        } catch (e: Exception) {
+            "(no hay registro)"
+        }
+        marker.delete()
+        notice = "San Andreas se cerró de golpe. Últimas líneas del registro:\n\n$tail"
+        section = Section.HOME
+    }
+
     private fun play(items: List<GameValidator.Item>) {
         if (copier != null) { toast("Espera a que termine la copia"); return }
         if (!GameValidator.isComplete(items)) {
@@ -571,6 +601,24 @@ class MainActivity : Activity() {
             return
         }
         notice = null
+
+        if (game.id == "sa") {
+            val sa = saActivityClass()
+            if (sa == null) {
+                notice = "Este APK no trae el motor de San Andreas: el build del port no terminó bien. " +
+                    "Mira el registro del build (artefacto sa-android-out) para ver qué falló."
+                render()
+                return
+            }
+            startActivity(
+                Intent(this, sa)
+                    .putExtra("dataDir", GameValidator.gameDir(this, game).absolutePath)
+                    .putExtra("userDir", saUserDir().absolutePath)
+                    .putExtra("renderer", if (usingVulkan()) "vulkan" else "gles2")
+            )
+            return
+        }
+
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(this, GameActivity::class.java).putExtra("game", game.id), REQ_GAME)
     }
