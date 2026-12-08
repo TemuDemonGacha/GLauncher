@@ -1,0 +1,60 @@
+name: SA engine (experimento)
+
+# Compila el port de GTA San Andreas (PC) para Android arm64 con tools/sa-android/build.sh.
+# El codigo del juego NO esta en este repo: el script lo clona al compilar.
+# Se lanza a mano (Actions > SA engine > Run workflow) o al tocar el script.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tools/sa-android/**"
+      - ".github/workflows/sa-engine.yml"
+
+jobs:
+  sa-engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      NDK_VERSION: "27.2.12479018"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Instalar NDK y herramientas de compilacion
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;${NDK_VERSION}"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build pkg-config unzip curl
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Compilar el motor de SA
+        run: bash tools/sa-android/build.sh
+
+      - name: Resumen de errores
+        if: always()
+        run: |
+          {
+            echo "## Motor de SA"
+            echo
+            if [ -f sa-out/errors.txt ]; then
+              echo "Errores mas repetidos (veces / mensaje):"
+              echo '```'
+              cat sa-out/errors.txt
+              echo '```'
+            else
+              echo "El script no llego a generar errors.txt (mira el paso anterior)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sa-engine-logs
+          path: |
+            sa-out/
+            !sa-out/**/*.o
+          if-no-files-found: warn
